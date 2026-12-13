@@ -36,7 +36,7 @@ from .const import (
 )
 from .layout import Control, controls_for_layout, detect_layout
 from .motion import MotionTracker
-from .wake_settings import ALL_SECTIONS, wake_options, wake_settings
+from .wake_settings import ALL_SECTIONS, BACKREST, wake_options, wake_settings
 
 _LOGGER = logging.getLogger(__name__)
 # A lost browser or release event can leave only this short device-side pulse.
@@ -56,12 +56,23 @@ ALARM_CHECK_LEAD = 3
 class _Run:
     """One submitted frame, possibly shared by two physical sides."""
 
-    motors: dict[int, tuple[int, float]]
+    started: float
+    signed_ms: dict[int, int]
     full_lower: bool
+    alarm_epoch: int | None = None
 
     @property
     def deadline(self) -> float:
-        return max(end for _, end in self.motors.values())
+        return self.started + max(map(abs, self.signed_ms.values())) / 1000
+
+
+@dataclass(frozen=True)
+class _AlarmResponse:
+    """Keep the original native alarm time even when full rise renews the window."""
+
+    epoch: int
+    expires: float
+    timer: asyncio.TimerHandle
 
 
 @dataclass(frozen=True)
@@ -121,13 +132,14 @@ class AupingCoordinator(DataUpdateCoordinator[ModuleConfig]):
         self._waiting_hold: tuple[int, str, str] | None = None
         self._last_stopped: dict[int, float] = {}
         self._alarm_lock = asyncio.Lock()
+        self._responding: set[int] = set()
         self._alarm_edits = dict.fromkeys(self.motion.sides(0), 0)
         self._alarm_timers: dict[tuple[int, int], asyncio.TimerHandle] = {}
         self._alarm_check: asyncio.TimerHandle | None = None
         self._last_schedule_read = 0.0
         self._alarm_listeners: dict[int, set[Callable[[int], None]]] = {}
         self._last_alarm: dict[int, int] = {}
-        self._due: dict[int, tuple[int, asyncio.TimerHandle]] = {}
+        self._due: dict[int, _AlarmResponse] = {}
         self._native_lift: set[int] = set()
         self._rises: dict[int, asyncio.TimerHandle] = {}
         self._rise_lock = asyncio.Lock()
@@ -359,7 +371,19 @@ class AupingCoordinator(DataUpdateCoordinator[ModuleConfig]):
     def _end_response(self, side: int) -> None:
         self._cancel_rise(side)
         if response := self._due.pop(side, None):
-            response[1].cancel()
+            response.timer.cancel()
+
+    def _open_response(self, side: int, epoch: int, expires: float) -> None:
+        """Replace the expiry timer without emitting another alarm event."""
+        if previous := self._due.get(side):
+            previous.timer.cancel()
+        self._due[side] = _AlarmResponse(
+            epoch,
+            expires,
+            self.hass.loop.call_later(
+                max(0, expires - time.time()), self._expire_alarm, side, epoch, expires
+            ),
+        )
 
     def _cancel_rise(self, side: int, *, notify: bool = False) -> None:
         if timer := self._rises.pop(side, None):
@@ -372,7 +396,28 @@ class AupingCoordinator(DataUpdateCoordinator[ModuleConfig]):
         if side not in self._rises:
             return None
         delay = wake_settings(self.entry.options, side)["rise_delay"]
-        return datetime.fromtimestamp(self._due[side][0] + delay, UTC).isoformat()
+        return datetime.fromtimestamp(self._due[side].epoch + delay, UTC).isoformat()
+
+    def full_rise_active(self, side: int) -> bool:
+        """Only report a motor command belonging to this side's current alarm."""
+        run = self._runs.get(side)
+        return (
+            run is not None
+            and run.alarm_epoch is not None
+            and run.alarm_epoch == self.alarm_due(side)
+        )
+
+    def alarm_lower_target(self, side: int) -> str:
+        """Use only the backrest when the optional full rise is switched off."""
+        settings = wake_settings(self.entry.options, side)
+        return settings["rise_target"] if settings["full_rise"] else BACKREST
+
+    def alarm_lower_frame(self, side: int) -> dict[int, int]:
+        """Use the same complete top-to-flat times as Lower fully on this side."""
+        down = self.motion.full_lower_frames(side)[side]
+        if self.alarm_lower_target(side) == ALL_SECTIONS:
+            return down
+        return {2: down[2]}
 
     @callback
     def _rise_due(self, side: int, epoch: int) -> None:
@@ -408,6 +453,7 @@ class AupingCoordinator(DataUpdateCoordinator[ModuleConfig]):
                 if not current():
                     return
                 await self._read_alarm()
+                await self._wait_for_alarm_motor()
                 if (
                     not current()
                     or not self.stationary(side)
@@ -424,8 +470,16 @@ class AupingCoordinator(DataUpdateCoordinator[ModuleConfig]):
                     and (motor == 2 or settings["rise_target"] == ALL_SECTIONS)
                 }
                 frames = self.motion.bounded_frames(side, motors)
+                # The delay can span the entire original response window. Give
+                # the user time to answer even if the target is already reached.
+                self._open_response(side, epoch, time.time() + ALARM_WINDOW)
                 if any(frames[side].values()):
-                    await self._write(frames, reason="unanswered alarm", guard=current)
+                    await self._write(
+                        frames,
+                        reason="unanswered alarm",
+                        guard=current,
+                        alarm_epoch=epoch,
+                    )
         except HomeAssistantError as err:
             _LOGGER.warning(
                 "Could not complete the unanswered alarm rise for side %s: %s",
@@ -447,17 +501,17 @@ class AupingCoordinator(DataUpdateCoordinator[ModuleConfig]):
             self.async_update_listeners()
 
     @callback
-    def _expire_alarm(self, side: int, epoch: int) -> None:
-        if side in self._due and self._due[side][0] == epoch:
+    def _expire_alarm(self, side: int, epoch: int, expires: float) -> None:
+        response = self._due.get(side)
+        if response and response.epoch == epoch and response.expires == expires:
             self._end_response(side)
             self.async_update_listeners()
 
     def alarm_due(self, side: int) -> int | None:
         """Only offer explicit responses for this live wake-up session."""
         response = self._due.get(side)
-        window = ALARM_WINDOW + (RISE_GRACE if side in self._rises else 0)
-        if response and time.time() < response[0] + window:
-            return response[0]
+        if response and time.time() < response.expires:
+            return response.epoch
         return None
 
     @callback
@@ -506,10 +560,7 @@ class AupingCoordinator(DataUpdateCoordinator[ModuleConfig]):
                 settings["rise_delay"], self._rise_due, cbu, epoch
             )
             window += RISE_GRACE
-        self._due[cbu] = (
-            epoch,
-            self.hass.loop.call_later(window, self._expire_alarm, cbu, epoch),
-        )
+        self._open_response(cbu, epoch, epoch + window)
         self._motion_changed(all_entities=True)
         for listener in tuple(self._alarm_listeners.get(cbu, ())):
             listener(epoch)
@@ -653,6 +704,7 @@ class AupingCoordinator(DataUpdateCoordinator[ModuleConfig]):
         reason: str = "movement",
         use_full_duration: bool = False,
         full_lower: bool = False,
+        alarm_epoch: int | None = None,
     ) -> None:
         """One acknowledged frame replaces every motor on its physical side(s)."""
         started = time.monotonic()
@@ -660,13 +712,13 @@ class AupingCoordinator(DataUpdateCoordinator[ModuleConfig]):
         owners = self._alarm_versions.copy()
         if not self._identity_ok:
             raise HomeAssistantError("The module identity or layout changed")
-        motors = {
-            motor: (1 if ms > 0 else -1, started + abs(ms) / 1000)
-            for motor, ms in times.items()
-            if ms
-        }
-        run = _Run(motors, full_lower) if motors else None
-        if run:
+        motors = {motor: ms for motor, ms in times.items() if ms}
+        run = _Run(started, motors, full_lower, alarm_epoch) if motors else None
+        if run and alarm_epoch is not None:
+            # The automatic continuation belongs to the alarm. Retire only
+            # the pending rise, leaving Snooze and Dismiss available.
+            self._cancel_rise(cbu)
+        elif run:
             self.user_adjusted(cbu)
         if not run and reason in {
             "explicit stop",
@@ -693,6 +745,20 @@ class AupingCoordinator(DataUpdateCoordinator[ModuleConfig]):
             self._ending.difference_update(sides)
         if not self._identity_ok:
             raise HomeAssistantError("The module identity or layout changed")
+        if run and full_lower:
+            # The module times each motor itself. Network delivery must not
+            # consume any of the stroke before our final Stop. An explicit
+            # Stop still interrupts immediately and a failed send keeps the
+            # original recovery deadline. Holds retain their press deadline.
+            started = time.monotonic()
+            run = replace(run, started=started)
+            _LOGGER.debug(
+                "Full descent confirmed for %s side=%s signed_ms=%s, final Stop in %.3f s",
+                reason,
+                cbu,
+                motors,
+                run.deadline - started,
+            )
         for side in sides:
             if owners[side] != self._alarm_versions[side]:
                 # The native wake-up took over during the HTTP round trip.
@@ -748,7 +814,12 @@ class AupingCoordinator(DataUpdateCoordinator[ModuleConfig]):
                         )
             finally:
                 self._schedule_stop()
-                self._motion_changed(*due)
+                self._motion_changed(
+                    *due,
+                    all_entities=any(
+                        run.alarm_epoch is not None for run in due.values()
+                    ),
+                )
 
     async def _best_effort_stop(self, cbu: int) -> None:
         """Never retry a failed movement. Try a zero frame after an uncertain write."""
@@ -1017,10 +1088,11 @@ class AupingCoordinator(DataUpdateCoordinator[ModuleConfig]):
                 self.motion.sides(cbu)
             )
         ) or any(
-            sign * times.get(motor, 0) < 0 and end > time.monotonic()
+            ms * times.get(motor, 0) < 0
+            and run.started + abs(ms) / 1000 > time.monotonic()
             for side in self.motion.sides(cbu)
             if (run := self._runs.get(side)) is not None
-            for motor, (sign, end) in run.motors.items()
+            for motor, ms in run.signed_ms.items()
         )
 
     async def _write(
@@ -1033,6 +1105,7 @@ class AupingCoordinator(DataUpdateCoordinator[ModuleConfig]):
         reason: str = "movement",
         requested: float | None = None,
         guard: Callable[[], bool] | None = None,
+        alarm_epoch: int | None = None,
     ) -> None:
         """Allow Stop behind in-flight writes, never queue a second movement."""
         # A takeover may already have sent the only Stop an endpoint needs.
@@ -1074,6 +1147,11 @@ class AupingCoordinator(DataUpdateCoordinator[ModuleConfig]):
             ):
                 raise HomeAssistantError("The Connect module is unavailable")
             sending_movement = False
+            update_alarm = alarm_epoch is not None or any(
+                self.full_rise_active(side)
+                for cbu in frames
+                for side in self.motion.sides(cbu)
+            )
             self._sending_hold = held
             try:
                 for index, (cbu, times) in enumerate(frames.items()):
@@ -1113,6 +1191,7 @@ class AupingCoordinator(DataUpdateCoordinator[ModuleConfig]):
                         reason=reason,
                         use_full_duration=held is not None,
                         full_lower=full_lower,
+                        alarm_epoch=alarm_epoch,
                     )
                     sending_movement = False
                     if held:
@@ -1158,7 +1237,7 @@ class AupingCoordinator(DataUpdateCoordinator[ModuleConfig]):
             finally:
                 self._sending_hold = None
                 self._schedule_stop()
-                self._motion_changed(*frames)
+                self._motion_changed(*frames, all_entities=update_alarm)
 
     def snooze_minutes(self, side: int) -> int:
         return self.entry.options.get(CONF_SNOOZE, {}).get(str(side), DEFAULT_SNOOZE)
@@ -1218,54 +1297,95 @@ class AupingCoordinator(DataUpdateCoordinator[ModuleConfig]):
             for side in sides:
                 self._alarm_edits[side] -= 1
 
+    async def _wait_for_alarm_motor(self) -> None:
+        """Let an in-flight write finish before rechecking this alarm's ownership."""
+        if self.command_pending:
+            # The other side may be submitting a move or its final Stop. Do not
+            # hold the motor lock across a configuration read or alarm write.
+            async with self._command_lock:
+                pass
+
     async def async_respond_alarm(self, side: int, *, snooze: bool) -> None:
-        """Respond only to a currently due slot at the user's explicit request."""
+        """Reserve just this side, even when both alarms have the same timestamp."""
         epoch = self.alarm_due(side)
         if epoch is None:
             raise ServiceValidationError("No recent alarm is due on this side")
-        rising = side in self._rises and self._rise_lock.locked()
+        if side in self._responding or self._alarm_edits[side]:
+            raise ServiceValidationError(
+                "This side is already handling an alarm change"
+            )
+        self._responding.add(side)
+        try:
+            await self._respond_alarm(side, epoch, snooze)
+        finally:
+            self._responding.discard(side)
+
+    async def _respond_alarm(self, side: int, epoch: int, snooze: bool) -> None:
+        """Cancel the rise at press time, then serialize access to the shared module."""
         self._cancel_rise(side, notify=True)
         version = self._stop_versions[side]
         activity = self._activity[side]
-        if rising and self.command_pending:
-            # Let an already submitted pre-rise Stop finish. The cancelled timer
-            # fences the follow-up movement even after that acknowledgement.
-            async with self._command_lock:
-                pass
-        if self._alarm_lock.locked() or not self.stationary(side, allow_native=True):
-            raise ServiceValidationError("Wait for the current command to finish")
+        settings = wake_settings(self.entry.options, side)
+        down = self.alarm_lower_frame(side)
+        next_epoch = (
+            int(time.time()) + self.snooze_minutes(side) * 60 if snooze else None
+        )
 
-        def check_unchanged() -> None:
-            if (
-                version != self._stop_versions[side]
-                or activity != self._activity[side]
-                or self._closed
-                or not self.stationary(side, allow_native=True)
+        def current(*, rearmed: bool = False) -> bool:
+            return (
+                version == self._stop_versions[side]
+                and activity == self._activity[side]
+                and not self._alarm_edits[side]
+                and (rearmed or self.alarm_due(side) == epoch)
+                and down == self.alarm_lower_frame(side)
+                and (not snooze or settings == wake_settings(self.entry.options, side))
+                and not self._closed
+            )
+
+        async def check_unchanged(*, rearmed: bool = False) -> None:
+            await self._wait_for_alarm_motor()
+            if not current(rearmed=rearmed) or not self.stationary(
+                side, allow_native=True
             ):
                 raise ServiceValidationError(
                     "A newer command cancelled lowering. Check the wake-up time"
                 )
 
+        # A rise can already be on the wire when the button is pressed. Stop
+        # only that exact run, before waiting for either side's alarm reads or
+        # snooze writes. A timed Stop or newer move may have replaced it.
+        await self._wait_for_alarm_motor()
+        run = self._runs.get(side)
+        if run and run.alarm_epoch == epoch and current():
+            await self._write(
+                {side: {}},
+                reason="alarm response stop",
+                guard=lambda: self._runs.get(side) is run and current(),
+            )
+
         async with self._alarm_lock:
+            # Stop, a manual move, an edit, or a new alarm may have superseded
+            # this press while the first side's response was being verified.
+            await check_unchanged()
             await self._read_alarm()
-            check_unchanged()
-            if self.alarm_due(side) != epoch or any(
+            await check_unchanged()
+            if any(
                 slot not in (0, epoch) for slot in self._alarm_slots(self.data, side)
             ):
                 raise ServiceValidationError(
                     "The wake-up time changed or could not be verified"
                 )
-            if snooze:
-                next_epoch = int(time.time()) + self.snooze_minutes(side) * 60
+            if next_epoch is not None:
                 await self._program_alarm(side, next_epoch)
-                check_unchanged()
-            # Re-establish the flat reference even if native lift timing was off.
-            down = self.motion.full_lower_frames(side)[side][2]
+                await check_unchanged(rearmed=True)
+            # Use full calibrated strokes even when an estimate already reads
+            # zero. Keep the motors in one frame so the last one owns the Stop.
             self._starting_lower = (side,)
             try:
                 await self._write(
-                    {side: {2: down}},
+                    {side: down},
                     full_lower=True,
+                    guard=lambda: current(rearmed=next_epoch is not None),
                     reason="alarm snooze" if snooze else "alarm dismiss",
                 )
             finally:

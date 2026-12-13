@@ -7,7 +7,7 @@ from datetime import datetime
 import pytest
 from homeassistant.auth.models import Group
 from homeassistant.core import Context
-from homeassistant.exceptions import Unauthorized
+from homeassistant.exceptions import HomeAssistantError, Unauthorized
 from test_alarm_entities import entity
 from test_alarm_events import EPOCH, set_clock
 from test_alarms import device_id_for
@@ -36,7 +36,7 @@ async def prepare(
     entry = await add_bed(hass, hub)
     coordinator = entry.runtime_data
     for side in sides:
-        for motor in (2, 3):
+        for motor in range(1, 6):
             if coordinator.motion.travel_ms(motor, 1, side) is None:
                 continue
             await coordinator.async_set_timing(side, motor, "delay", 0.0)
@@ -128,15 +128,31 @@ async def test_mixed_sides_can_rise_independently_at_same_deadline(
 
 
 @pytest.mark.parametrize("action", ["snooze", "dismiss"])
+@pytest.mark.parametrize(
+    ("target", "enabled", "down"),
+    [
+        ("All sections", True, {2: -300, 3: -300}),
+        ("All sections", False, {2: -300}),
+        ("Backrest", True, {2: -300}),
+    ],
+)
 async def test_response_during_native_motion_prevents_rise(
-    hass, hub, monkeypatch, action
+    hass, hub, monkeypatch, action, target, enabled, down
 ):
-    coordinator = await prepare(hass, hub, lift=0.2, delay=0.3, target="All sections")
+    coordinator = await prepare(
+        hass, hub, lift=0.2, delay=0.3, target=target, enabled=enabled
+    )
+    coordinator.motion.apply_frame(1, {3: 250}, time.monotonic() - 1)
     await ring(coordinator, hub, monkeypatch)
-    await press(hass, button_id(hass, f"1_{action}_alarm"))
+    button = button_id(hass, f"1_{action}_alarm")
+    assert hass.states.get(button).attributes["lower_target"] == (
+        target if enabled else "Backrest"
+    )
+    await press(hass, button)
     await asyncio.sleep(0.46)
-    assert trace(hub) == [(1, {}), (1, {2: -300}), (1, {})]
+    assert trace(hub) == [(1, {}), (1, down), (1, {})]
     assert coordinator.motion.motor_ms(1, 2) == 0
+    assert coordinator.motion.motor_ms(1, 3) == (0 if 3 in down else 250)
     assert not coordinator._rises
     assert len(hub.alarm_calls) == (1 if action == "snooze" else 0)
 
@@ -355,3 +371,64 @@ async def test_alarm_enabled_after_scheduling_gets_last_check(hass, hub, monkeyp
     assert coordinator._alarm_check is not None
     await coordinator.async_set_wake_setting(1, "full_rise", False)
     assert coordinator._alarm_check is None
+
+
+async def test_other_rise_waits_for_slow_dismissal_write(hass, hub, monkeypatch):
+    """The unanswered side keeps its own deadline while the first side is busy."""
+    coordinator = await prepare(hass, hub, (1, 2), delay=0.2)
+    await coordinator.async_set_wake_setting(2, "rise_target", "All sections")
+    started, gate = asyncio.Event(), asyncio.Event()
+    real = coordinator.client.move_signed
+
+    async def hold_left_reply(side, times, **kwargs):
+        await real(side, times, **kwargs)
+        if side == 1 and times:
+            started.set()
+            await gate.wait()
+
+    monkeypatch.setattr(coordinator.client, "move_signed", hold_left_reply)
+    await ring(coordinator, hub, monkeypatch, (1, 2))
+    async with asyncio.TaskGroup() as tasks:
+        try:
+            async with asyncio.timeout(2):
+                tasks.create_task(press(hass, button_id(hass, "1_dismiss_alarm")))
+                await started.wait()
+                await asyncio.sleep(0.35)
+                assert coordinator.full_rise_at(2) is not None
+                assert not any(cbu == 2 for cbu, _ in trace(hub))
+        finally:
+            gate.set()
+    async with asyncio.timeout(2):
+        while coordinator.full_rise_at(2) or not coordinator.stationary(0):
+            await asyncio.sleep(0.01)
+    assert [f for side, f in trace(hub) if side == 1] == [{}, {2: -300}, {}]
+    assert [f for side, f in trace(hub) if side == 2] == [{}, {2: 400, 3: 500}, {}]
+
+
+async def test_single_response_owner_per_side(hass, hub, monkeypatch):
+    """A second button on the same side cannot queue an extra lower or alarm."""
+    coordinator = await prepare(hass, hub)
+    started, gate = asyncio.Event(), asyncio.Event()
+    real = coordinator.client.get_config
+
+    async def slow_read():
+        started.set()
+        await gate.wait()
+        return await real()
+
+    await ring(coordinator, hub, monkeypatch)
+    monkeypatch.setattr(coordinator.client, "get_config", slow_read)
+    async with asyncio.TaskGroup() as tasks:
+        try:
+            async with asyncio.timeout(2):
+                tasks.create_task(press(hass, button_id(hass, "1_dismiss_alarm")))
+                await started.wait()
+                with pytest.raises(HomeAssistantError):
+                    await press(hass, button_id(hass, "1_snooze_alarm"))
+        finally:
+            gate.set()
+    async with asyncio.timeout(2):
+        while not coordinator.stationary(0):
+            await asyncio.sleep(0.01)
+    assert trace(hub) == [(1, {}), (1, {2: -300}), (1, {})]
+    assert not hub.alarm_calls and not coordinator._responding

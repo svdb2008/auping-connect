@@ -86,7 +86,7 @@ class ClearAlarmButton(AupingEntity, ButtonEntity):
 
 
 class AlarmResponseButton(AupingEntity, ButtonEntity):
-    """Offer explicit backrest actions in response to a recent alarm."""
+    """Lower the selected sections in response to a recent alarm."""
 
     def __init__(self, coordinator: AupingCoordinator, cbu: int, action: str) -> None:
         super().__init__(coordinator)
@@ -107,27 +107,34 @@ class AlarmResponseButton(AupingEntity, ButtonEntity):
             "alarm_action": self._action,
             "due_utc": self.coordinator.alarm_due(self._cbu),
             "full_rise_at": self.coordinator.full_rise_at(self._cbu),
+            "full_rise_active": self.coordinator.full_rise_active(self._cbu),
+            "lower_target": self.coordinator.alarm_lower_target(self._cbu),
+            "lower_times_ms": {
+                str(motor): -ms
+                for motor, ms in self.coordinator.alarm_lower_frame(self._cbu).items()
+            },
             "snooze_minutes": self.coordinator.snooze_minutes(self._cbu),
         }
 
     async def async_press(self) -> None:
-        """Check rights for the motor and, for snooze, the replacement wake-up."""
+        """Check every affected cover and, for Snooze, the replacement wake-up."""
         if self._context and self._context.user_id:
             user = await self.hass.auth.async_get_user(self._context.user_id)
             if user is None:
                 raise UnknownUser(context=self._context)
             if not user.is_admin:
-                required = [(Platform.COVER, "back_cover")]
+                check_rise_permissions(
+                    self.coordinator,
+                    self._cbu,
+                    user,
+                    self._context,
+                    self.coordinator.alarm_lower_target(self._cbu),
+                )
                 if self._action == "snooze":
-                    check_rise_permissions(
-                        self.coordinator, self._cbu, user, self._context
-                    )
-                    required.append((Platform.DATETIME, "wake_up_time"))
-                for platform, suffix in required:
                     entity_id = er.async_get(self.hass).async_get_entity_id(
-                        platform,
+                        Platform.DATETIME,
                         DOMAIN,
-                        f"{self.coordinator.entry.unique_id}_{self._cbu}_{suffix}",
+                        f"{self.coordinator.entry.unique_id}_{self._cbu}_wake_up_time",
                     )
                     if not entity_id or not user.permissions.check_entity(
                         entity_id, POLICY_CONTROL

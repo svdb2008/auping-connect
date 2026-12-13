@@ -1,8 +1,24 @@
-# Auping Connect for Home Assistant · 1.10.0
+# Auping Connect for Home Assistant · 1.10.4
 
 Control an adjustable bed over your home network with the **separate Auping Connect module**. The integration adds native covers, a dashboard card with hold-to-move arrows, saved favourites, and the module’s one-time wake-up alarm.
 
 This version targets the original external Wi-Fi box supplied with the 2018–October 2022 Smart Base and compatible bases. The later CBU5 Hive uses different hardware. [Auping model guide](https://www.auping.com/en/customer-service/smartbase-support) · [Auping hardware FAQ](https://www.auping.com/en/customer-service/smartbase-support/auping-smart-base-faq)
+
+## Changes in 1.10.4
+
+**Snooze**, **Dismiss** and **Lower fully** now time the final Stop from the module’s acknowledgement. A delay delivering the command could previously shorten the descent. The [alarm card](wake-up-split.png) shows the full lower time for each selected motor in seconds.
+
+## Changes in 1.10.3
+
+With **Full rise if unanswered** enabled, **Snooze** and **Dismiss** fully lower the sections selected in **Full rise target**. This applies even if you answer before the automatic rise begins. With full rise switched off, both buttons lower only the backrest. [See the two targets side by side](wake-up-split.png).
+
+## Changes in 1.10.2
+
+**Snooze** and **Dismiss** stay available [while the bed rises](wake-up-full-rise.png) and after it reaches the top. On a split bed, you can answer each side independently, including when one side has finished rising and the other is still moving.
+
+## Changes in 1.10.1
+
+When both independent sides ring, [Both shows two separate rows](wake-up-split.png). Press **Snooze** or **Dismiss** on either side while the other is still responding. Each press cancels just that side’s pending full rise. Existing alarm settings, entity IDs and dashboard YAML carry over.
 
 ## Changes in 1.10
 
@@ -29,7 +45,9 @@ This version targets the original external Wi-Fi box supplied with the 2018–Oc
 - **Card loading.** The card waits for Home Assistant to finish setting up its browser component registry. This fixes an intermittent configuration error on the older frontend when the card loaded very early.
 - **Dashboard performance.** During movement, the integration updates position entities on the affected side and the combined controls. The card uses Home Assistant’s entity registry to avoid repeatedly scanning the full installation.
 
-## Upgrading from 1.9.1 or earlier
+## Upgrading from 1.10.3 or earlier
+
+If you already use **All sections** with full rise enabled, check each side’s target before the next alarm. Snooze and Dismiss will now lower those sections even if the automatic rise has yet to start.
 
 1. With the bed stationary, install the update from the Marketplace if you installed it there. For a manual installation, replace the entire `custom_components/auping_connect` folder on your Home Assistant server with the folder of the same name from the ZIP, including `auping-bed-card.js`. Keep your existing integration entry and card YAML.
 2. Restart Home Assistant. **Fully refresh the dashboard on every device**, including reopening the Companion app. If you manually served an older copy of the JavaScript, switch to the bundled copy.
@@ -53,7 +71,7 @@ If upgrading from 1.1, review automations using `cover.open_cover` or `cover.clo
 
 For a Marketplace installation use the [project installation link](README.md#install). After downloading the integration go to step 2. For a manual installation follow all steps below.
 
-1. Use Home Assistant Core 2026.10 or later. Extract [auping-connect-1.10.0.zip](https://github.com/svdb2008/auping-connect/releases/download/1.10.0/auping-connect-1.10.0.zip) into the Home Assistant server’s configuration directory, the folder containing `configuration.yaml`. The resulting path should be `custom_components/auping_connect/manifest.json`.
+1. Use Home Assistant Core 2026.10 or later. Extract [auping-connect-1.10.4.zip](https://github.com/svdb2008/auping-connect/releases/download/1.10.4/auping-connect-1.10.4.zip) into the Home Assistant server’s configuration directory, the folder containing `configuration.yaml`. The resulting path should be `custom_components/auping_connect/manifest.json`.
 2. Restart Home Assistant after a manual install or when prompted. Go to **Settings → Devices & services** and choose the discovered module or **Add integration → Auping Connect**. Enter the module’s IP address and the eight-character code under the QR image in **Settings → Share** in the Auping Connect app. [Auping setup](https://www.auping.com/en/customer-service/smartbase-support/installation) · [App settings](https://github.com/ToracX/homebridge-auping-connect)
 3. Confirm the detected layout and nudge duration. For an unfamiliar layout code, select the motor count for each base. Choose synchronized movement when two bases support a single mattress. Setup reads the module configuration without sending any motor commands.
 4. Refresh the dashboard in your browser or reopen the Companion app. The integration loads the dashboard card automatically. Go to **Edit dashboard → Add card → Manual** and paste the YAML below, or find **Auping Smart Base** in the card picker.
@@ -140,6 +158,7 @@ target:
 ### How stopping works
 
 - Home Assistant sends the module a separate duration for each motor. Shorter movements expire on the module. When the last motor on an addressed side finishes, Home Assistant sends one explicit Stop. This avoids restarting other motors halfway through a group move.
+- For **Lower fully**, **Snooze** and **Dismiss**, the module still receives one command with the calibrated durations. Home Assistant starts the full descent estimate and final Stop timer when the module acknowledges the command. Manual Stop can still interrupt the descent. A missing acknowledgement triggers the existing recovery handling.
 - Native covers, nudges and percentage targets respect the calculated endpoints. The custom card’s held arrows keep sending brief movement requests even when the estimate reaches a limit. The percentage stays within 0–100%. Let go when the bed reaches the intended position. Release sends Stop for the active press. If its final pulse has already timed out and received Stop, a late release sends no duplicate.
 - Pressing **Stop** interrupts the addressed side. A quick **Down** or **Up** can wait for the module to acknowledge Stop. A direct reversal of a running motor also waits for a confirmed Stop. If that fails, the new movement is cancelled and the affected position reference is discarded.
 - Each new move supersedes its previous stop timer. A card release or renewal belongs to one press, so it cannot interrupt a later cover command. Independent sides retain their own timers.
@@ -165,12 +184,12 @@ Open the Auping device under **Settings → Devices & services** to use these co
 | Wake-up time date and time | Set a one-time wake-up using the device controls or `datetime.set_value` |
 | Clear alarm button | Cancel the corresponding wake-up with `button.press` |
 | Alarm due event | Trigger an automation at a known scheduled time |
-| Snooze alarm button | Schedule another native lift and lower the corresponding backrest |
-| Dismiss alarm button | Lower the corresponding backrest without rescheduling |
+| Snooze alarm button | Schedule another native lift and fully lower the selected sections |
+| Dismiss alarm button | Fully lower the selected sections without rescheduling |
 | Snooze duration number | Select 1–60 whole minutes for that side under **Configuration** |
 | Native alarm lift time number | Enter the backrest motor run time during the built-in alarm, in seconds |
 | Full rise delay number | Set seconds from the alarm until an unanswered full rise, at least the lift time |
-| Full rise target selector | Choose **Backrest** or **All sections** for this alarm |
+| Full rise target selector | Choose **Backrest** or **All sections** for automatic rise and the subsequent descent |
 | Full rise if unanswered switch | Enable automatic movement after the delay for future alarms |
 | Alarm A and B timestamp sensors | Read the alarm slots exposed by the module |
 
@@ -195,7 +214,7 @@ On independent split bases, **Both** calculates each motor’s run time from its
 | Lower back | 0 s | 6 s | 6 s |
 | Feet | 0 s | 10 s | 10 s |
 
-The total raise and lower times are starting estimates. Replace them with your measurements. Percentages, targets, side comparisons and saved motor times use the full motor stroke. Changing only the delay on the card or device leaves the position and target timing unchanged.
+The total raise and lower times are starting estimates. Replace them with your measurements. Percentages, targets, side comparisons and saved motor times use the full motor stroke. Changing only the delay on the card or device leaves the position and target timing unchanged. **Raise** and **Lower** are independent. Changing one leaves the other unchanged.
 
 With the default 12-second backrest, after one second the motor reads about 8% and the drawing is still flat. The drawing starts to rise after 1.5 seconds. At six seconds the motor reads 50%. If you pause after one second, only 0.5 seconds of visual delay remain. During lowering, the drawing can reach flat slightly before the motor returns to the bottom. Allow the motor to finish before marking flat or recalling a favourite.
 
@@ -243,11 +262,13 @@ From a known starting point, the cover, position number and drawing follow the e
 3. Choose **Backrest** or **All sections** in **Full rise target**. All sections includes the head, legs and any other fitted motors on the side that rang. Independent sides can have different settings. A synchronized bed has a single target.
 4. Turn on **Full rise if unanswered**. Set it before the alarm becomes due. Resetting lift time to 0 switches it off. A change to the physical bed layout resets these alarm settings.
 
-The card shows the planned rise time when an alarm is due. **Stop**, **Snooze** or **Dismiss** in Home Assistant cancels the pending rise. An accepted manual move, marking flat, changing the schedule, changing lift or rise settings, changing motor calibration, disabling the switch, losing contact or reloading also cancels it. Re-enabling the option affects future alarms. After full rise starts, press **Stop** to interrupt it. Snooze and Dismiss apply during the response window before this movement starts.
+The card shows the planned rise time when an alarm is due. **Stop**, **Snooze** or **Dismiss** in Home Assistant cancels the pending rise. An accepted manual move, marking flat, changing the schedule, changing lift or rise settings, changing motor calibration, disabling the switch, losing contact or reloading also cancels it. Re-enabling the option allows future alarms to start an automatic rise. Use **Stop** to interrupt an active rise without starting a descent.
+
+When the card shows **Full rise in progress**, **Snooze** or **Dismiss** first stops every moving section on that side. After Home Assistant confirms the Stop and checks the alarm, it fully lowers the sections shown in the alarm row. If the rise has already finished, the buttons still work and the integration uses the Stop it already confirmed.
 
 Home Assistant checks the module schedule shortly before an opted-in alarm, then verifies it again before moving. It skips a missed or unverified rise. The scheduled time is the only wake-up signal. A cleared slot can also mean the alarm was consumed, so last-second app changes and remote movements may go undetected. Use Home Assistant to cancel a pending rise. The setting applies to any schedule Home Assistant observes on that side, including a snoozed alarm. A phone-only snooze or dismissal cannot reliably cancel this action.
 
-For a known position the integration sends only the remaining calibrated raise time. Unknown sections receive at most one full calibrated stroke. A confirmed Stop separates the native lift from further motor commands. A final Stop follows the last moving section. The Snooze and Dismiss buttons expose `full_rise_at` as a UTC timestamp while a rise is pending.
+For a known position the integration sends only the remaining calibrated raise time. Unknown sections receive at most one full calibrated stroke. A confirmed Stop separates the native lift from further motor commands. A final Stop follows the last moving section. The Snooze and Dismiss button attributes include `full_rise_at` for the pending rise time in UTC and `full_rise_active` for an active automatic rise. The `lower_target` attribute shows which sections either button will lower. The `lower_times_ms` attribute gives the planned full descent in milliseconds for each selected motor. Motor 2 is the backrest. The original alarm timestamp in `due_utc` stays the same throughout. The rise does not trigger a second alarm event.
 
 ### Trigger an automation
 
@@ -257,13 +278,29 @@ The event means Home Assistant reached a scheduled time it read from the Connect
 
 ### Snooze or dismiss
 
-When an alarm is due, [the card shows two buttons](wake-up-due.png) for that side. The same actions are available as Home Assistant button entities. Each acts on the backrest only. A single or synchronized mattress has one set of controls.
+When an alarm is due, [the card shows two buttons](wake-up-due.png) for that side. A single or synchronized mattress has one set of controls. Check the message below the buttons before pressing either one.
 
-- **Snooze** first sets another one-time alarm on the module and checks the time it reports. Once confirmed, Home Assistant sends Stop before lowering the backrest fully. The module performs the next lift. Set the interval on the card or in the device’s **Configuration** section. Each side defaults to 9 minutes and accepts 1–60 whole minutes.
-- **Dismiss** lowers the backrest fully without scheduling another lift. If you have already snoozed and want to cancel the next lift, use **Clear alarm**.
-- Lowering uses the calibrated full lower time even when the alarm lift estimate is available. You can respond while the built-in lift is underway. A final Stop follows. Use **Stop** to interrupt motion at any point. Stopping a descent leaves an already programmed snooze in place. Both actions lower to flat even if you went to sleep with the backrest raised.
+| Full rise if unanswered | Full rise target | What Snooze and Dismiss lower |
+| --- | --- | --- |
+| On | All sections | Every fitted section on that side, including sections already raised before the alarm |
+| On | Backrest | Only the backrest |
+| Off | Either setting | Only the backrest |
 
-At the scheduled time the Connect module performs its own lift. Home Assistant only observes it. An alarm supersedes older Home Assistant movement timers for its side. A new motion command, a new alarm, marking flat, an integration reload or a timeout of about 30 minutes ends the response window. The buttons recheck the module before responding and reject conflicting future schedules. If rearming cannot be verified, check the module’s alarm time before trying again. A simultaneous edit in the phone app can race the check because the module has no conditional update operation.
+The **Lower** line in each alarm row shows the full descent times for that side. For example, with 12 seconds of total upward travel and a 3-second native alarm lift from flat, the extra rise takes 9 seconds. If the measured top-to-flat time is 11 seconds, Snooze and Dismiss each request an 11-second backrest descent. The native lift is already included in that full trip.
+
+These choices apply during the native lift, during the delay, while the bed rises and after it reaches the top. Home Assistant uses the settings in effect when you press the button. If the lowering target changes during verification, the pending descent is cancelled. Check the schedule and the displayed target before trying again.
+
+On a split bed, [the Both tab shows four buttons](wake-up-split.png) when both alarms ring, even if they were set together. The **Left alarm due** and **Right alarm due** rows show each side’s own snooze interval and any pending full rise. You can press the two rows in quick succession. Only the side handling a response disables its buttons. The other side keeps its own schedule and pending rise until you respond to it.
+
+For example, set the left side to **Backrest** and the right to **All sections** with full rise enabled on both. Press **Snooze** on the left and **Dismiss** on the right. The left backrest lowers and the left legs stay in position. The right side lowers all its sections. Only the left alarm is scheduled again. The module handles requests in sequence, so the two descents can start a short time apart. If a response is still waiting, pressing **Stop** on that side prevents its delayed movement. **Stop** on **Both** cancels both sides’ pending rises and movements.
+
+You can also use the four Home Assistant button entities **Snooze left alarm**, **Dismiss left alarm**, **Snooze right alarm** and **Dismiss right alarm**. The [optional native alarm card](split-alarm-buttons.yaml) keeps those buttons on the dashboard. Replace the sample entity IDs with yours. A button can only act while its own alarm is due. Restricted accounts need control of each section that will lower. Snooze also requires control of the corresponding **Wake-up time** entity.
+
+- **Snooze** sets another one-time alarm on the module, measured from the button press. Home Assistant checks the time the module reports before lowering the selected sections fully. The module performs the next lift. Set the interval on the card or in the device’s **Configuration** section. Each side defaults to 9 minutes and accepts 1–60 whole minutes.
+- **Dismiss** fully lowers the selected sections without scheduling another lift. If you have already snoozed and want to cancel the next lift, use **Clear alarm**.
+- Each selected motor runs for its own calibrated full lower time, even if its estimate reads 0%. Home Assistant sends one final Stop to that side when its longest descent finishes. Use **Stop** to interrupt motion at any point. Stopping a descent leaves an already programmed snooze in place.
+
+At the scheduled time the Connect module performs its own lift. Home Assistant only observes it. An alarm supersedes older Home Assistant movement timers for its side. You have about 30 minutes to answer an alarm. When Home Assistant starts the automatic full rise, the 30 minutes start again, even with the longest rise delay. Answering, moving the bed manually through Home Assistant, marking it flat, changing the alarm or reloading the integration ends the response window. The buttons recheck the module before responding and reject conflicting future schedules. If rearming cannot be verified, check the module’s alarm time before trying again. A simultaneous edit in the phone app can race the check because the module has no conditional update operation.
 
 These are Home Assistant controls for the movement alarm. The phone retains its own [sound, snooze and smart alarm behaviour](https://www.auping.com/en/customer-service/smartbase-support/usage). The separate module’s [reported configuration](https://community.home-assistant.io/t/auping-connect-integration/267770/3) exposes alarm times. No supported native alarm height control could be verified. The integration leaves the lift profile alone.
 
@@ -315,7 +352,8 @@ data:
 
 - **Module unavailable.** Compare the app’s current module address with the configured address. Home Assistant needs a route to the module over HTTP on TCP port 80. Discovery uses mDNS. Manual setup also works across routed networks.
 - **New address, sharing code, or layout.** Use **Settings → Devices & services → Auping Connect → ⋮ → Reconfigure**. This also changes the nudge duration. Leaving the sharing code blank here keeps the existing one.
-- **Unknown custom element.** Check that `auping-bed-card.js` is alongside `manifest.json`, restart Home Assistant, then fully reload the dashboard. The card is served from `/auping_connect/auping-bed-card.js?v=1.10.0`.
+- **Unknown custom element.** Check that `auping-bed-card.js` is alongside `manifest.json`, restart Home Assistant, then fully reload the dashboard. The card is served from `/auping_connect/auping-bed-card.js?v=1.10.4`.
+- **Backrest stops above flat after an alarm.** Compare the **Lower** time under the alarm buttons with the full motor travel from the highest position to flat. Use **Motor travel times → Back → Lower** for the affected side to enter that measurement. The native alarm lift time only describes the upward movement. If **Lower fully** from the top reaches flat but Snooze or Dismiss stops short, compare the `Full descent confirmed` and `Motor request timed stop` debug lines for the same side. The first records the requested motor times and the interval to the planned Stop. These are command timings. The module does not report physical height.
 - **Unexpected pauses.** Refresh all open dashboards first. To check for extra Stop commands, enable debug logging for Auping Connect, reproduce the issue once with the bed in view and disable logging. Look for `Motor request` in the log. A line with `signed_ms={}` is a Stop. A native single-section Down should normally show one negative duration followed by a timed Stop at the end. The card’s hold arrows deliberately renew short commands.
 - **Recall disabled.** Check that the selected target has a saved favourite and is stationary and online. Its cover attribute `favourite_recall_ready` becomes true once every fitted section has a position estimate. Fully raise or lower any unknown sections through Home Assistant. For **Both**, unequal sides block saving a new combined favourite but still allow Recall.
 - **Missing hold response.** Use the arrows within **Auping Smart Base** and leave dashboard editing mode. A standard **Press** button only sends one event. If the module does not acknowledge a command, check the physical bed before issuing another command.
@@ -337,7 +375,7 @@ python -m pytest -q -p no:respx -o asyncio_mode=auto -o asyncio_default_fixture_
 
 With Playwright and its Chromium browser available, run `node tests/card.cjs` to check favourite recall, slider targets, press, renewal, cancellation and release events.
 
-All 338 Python tests passed on Home Assistant Core 2026.10.4 and 2026.12.2 using local HTTP simulators for single, split and synchronized systems. The included browser checks use the actual card with simulated Home Assistant states. On both versions, Chromium tested the default Both view, naming and saving favourites, per-side alarm settings, the due display and cancellation from the dashboard. Pressing **Both → Recall** moved simulated backrests from 25% and 75% to 50% each while lowering both leg sections from 50% to 25%. The recall tests also verify that a second press sends no commands. Tests for full lowering include mixed motors, independent timing, unknown estimates, permission checks and interruption. Physical movement and wake-up alarm activation on a real bed remain unverified. [Original app](https://apps.apple.com/nl/app/auping-connect/id1160119660) · [Community protocol trace](https://community.home-assistant.io/t/auping-connect-integration/267770/3)
+All 386 Python tests passed on Home Assistant Core 2026.10.4 and 2026.12.2 using local HTTP simulators for single, split and synchronized systems. The included browser checks use the actual card with simulated Home Assistant states. On both versions, Chromium tested Snooze and Dismiss on the Both tab before the automatic rise, while either or both sides were moving, and after they finished. The simulator delayed alarm verification by 800 ms to check that each active rise stopped before the read finished. With **Backrest** on the left and **All sections** on the right, the left leg section stayed raised. The right backrest and legs lowered for different durations. Each side received a final Stop and only the snoozed alarm was rescheduled. Pressing **Both → Recall** moved simulated backrests from 25% and 75% to 50% each while lowering both leg sections from 50% to 25%. The recall tests also verify that a second press sends no commands. Tests for full lowering include mixed motors, independent timing, delayed delivery, unknown estimates, permission checks and interruption. In a separate simulator test with 3 seconds of native lift, 9 seconds of additional rise and a deliberately imposed 3-second delay delivering the descent command, the module received Stop about 12 seconds after receiving the 12-second descent. Version 1.10.3 sent Stop about 9 seconds into the same descent. Physical movement and wake-up alarm activation on a real bed remain unverified. [Original app](https://apps.apple.com/nl/app/auping-connect/id1160119660) · [Community protocol trace](https://community.home-assistant.io/t/auping-connect-integration/267770/3)
 
 ## Branding
 

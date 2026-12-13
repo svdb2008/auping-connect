@@ -7,6 +7,7 @@ const SECTION = {
 const TRAVEL = { head: 8, back: 12, lumbar: 6, legs: 10, feet: 10 };
 const SIDES = ["bed", "left", "right"];
 const PARTS = Object.keys(SECTION);
+const MOTOR_LABELS = ["", "Head", "Back", "Legs", "Lower back", "Feet"];
 const ALARM_SETTINGS = {
   snooze_minutes: ["number", "Snooze (min)", 1, 60, 1],
   lift_time: ["number", "Native alarm lift time (s)", 0, 30, 0.1],
@@ -139,8 +140,8 @@ template.innerHTML = `
   #timing-edit input { padding:9px 7px; margin:0; }
   #wake-responses { background:var(--wash); border-radius:12px; padding:12px; margin:4px 0 12px; }
   #wake-responses .inline { margin:8px 0; }
-  #wake-responses strong:not(:first-child) { display:block; margin-top:12px; }
-  #wake-responses .hint + .hint { margin-top:8px; }
+  #wake-responses section + section { border-top:1px solid var(--line); padding-top:10px; }
+  #wake-responses section p { margin-bottom:8px; }
   #wake-responses button { flex:1; padding-inline:5px; }
   #snooze-editor .inline { padding:6px 0; }
   #snooze-editor label { flex:1; font-size:13px; }
@@ -231,7 +232,9 @@ template.innerHTML = `
         <button id="name-save" class="primary" type="submit">Done</button>
       </form>
     </div>
-    <div id="wake-responses" role="group" aria-label="Wake-up controls" hidden></div>
+    <div id="wake-responses" role="group" aria-label="Wake-up controls" hidden>
+      <p class="hint">Snooze also schedules another lift. Stop cancels a rise without lowering.</p>
+    </div>
     <div class="separator">
       <button id="alarm" class="alarm" aria-expanded="false">
         <span class="inline"><span class="clock" aria-hidden="true"></span>Wake-up alarm</span>
@@ -260,7 +263,7 @@ template.innerHTML = `
         <span class="inline"><span class="hint">Seconds</span><span class="chevron"></span></span>
       </button>
       <div id="timing-panel" hidden>
-        <p class="hint">Tap a time to edit it. Raise is the full motor time. Delay affects only the drawing.</p>
+        <p class="hint">Tap a time to edit it in seconds. Measure Raise from flat to the top and Lower from the top to flat. Snooze and Dismiss use the full Lower time. Delay affects only the drawing.</p>
         <div id="timing-rows"></div>
         <form id="timing-edit" hidden>
           <label for="seconds" id="timing-label"></label>
@@ -411,6 +414,8 @@ const createBedCard = () => class AupingBedCard extends HTMLElement {
     super();
     this.attachShadow({ mode: "open" }).append(template.content.cloneNode(true));
     this.$ = (selector) => this.shadowRoot.querySelector(selector);
+    this._answering = new Set();
+    this._wakeDue = [false, false, false];
     this._end = () => this._release();
     this._endPointer = (event) => {
       if (this._press && this._press.pointer === event.pointerId) this._release();
@@ -687,13 +692,16 @@ const createBedCard = () => class AupingBedCard extends HTMLElement {
     }
     lower.disabled = !canLower;
     this._updateSync(states, main.attributes, online);
-    this._wakeControls(states, online);
+    const wakeChanged = this._wakeControls(states, online);
     const sections = current.filter((s) => s.attributes.motor);
     const known = sections.length > 0 && sections.every(s => s.state !== "unavailable" && Number.isFinite(s.attributes.estimated_ms));
     const flat = known && sections.every((s) => s.attributes.estimated_ms === 0);
     this._updateFavourites(states, main.attributes, online, known, flat);
     const formatChanged = zone !== this._alarmZone || language !== this._alarmLanguage;
-    if (!changed && !formatChanged && online === this._online && current.every((s, i) => s === this._states[i])) return;
+    if (!changed && !formatChanged && online === this._online && current.every((s, i) => s === this._states[i])) {
+      if (wakeChanged) this._updateAlarm();
+      return;
+    }
     this._states = current;
     this._online = online;
     this._target = main.entity_id;
@@ -826,7 +834,6 @@ const createBedCard = () => class AupingBedCard extends HTMLElement {
     this.$("#timing-options").hidden = !settings.length;
     const rows = this.$("#timing-rows");
     rows.replaceChildren();
-    const labels = ["", "Head", "Back", "Legs", "Lower back", "Feet"];
     const keys = [["up","Total raise time"],["down","Full lower time"],["delay","Upward start delay"]];
     for (const side of [0,1,2]) {
       const part = settings.filter(s => s.attributes.cbu === side);
@@ -840,13 +847,13 @@ const createBedCard = () => class AupingBedCard extends HTMLElement {
         const group = part.filter(s => s.attributes.motor === motor);
         if (!group.length) continue;
         const label = document.createElement("span");
-        label.textContent = labels[motor];
+        label.textContent = MOTOR_LABELS[motor];
         table.append(label);
         for (const [key, name] of keys) {
           const setting = group.find(s => s.attributes.timing_key === key);
           const button = document.createElement("button");
           const value = Number(setting?.state);
-          const caption = title + " " + labels[motor].toLowerCase() + " · " + name;
+          const caption = title + " " + MOTOR_LABELS[motor].toLowerCase() + " · " + name;
           button.disabled = !enabled || !Number.isFinite(value);
           button.textContent = Number.isFinite(value) ? value.toFixed(1) : "—";
           button.setAttribute("aria-label", caption + " " + button.textContent + " seconds");
@@ -1211,60 +1218,125 @@ const createBedCard = () => class AupingBedCard extends HTMLElement {
     const panel = this.$("#wake-responses");
     const zone = this._hass.config.time_zone;
     const language = this._hass.locale?.language;
-    const signature = JSON.stringify([online, this._side, zone, language, alarms.map(s =>
-      [s.entity_id,s.state,s.attributes.cbu,s.attributes.alarm_action,s.attributes.due_utc,
-        s.attributes.snooze_minutes,s.attributes.full_rise_at])]);
-    if (signature !== this._wakeSignature) {
-      this._wakeSignature = signature;
-      panel.hidden = !alarms.length;
-      panel.replaceChildren();
-      for (const side of [0,1,2]) {
-        const group = alarms.filter(s => s.attributes.cbu === side);
-        if (!group.length) continue;
-        const heading = document.createElement("strong");
-        heading.textContent = side ? names[side] + "alarm due" : "Alarm due";
-        const row = document.createElement("div");
-        row.className = "inline";
-        for (const action of ["snooze","dismiss"]) {
-          const entity = group.find(s => s.attributes.alarm_action === action);
-          if (!entity) continue;
-          const button = document.createElement("button");
-          button.dataset.alarmAction = action;
-          button.className = action === "snooze" ? "primary" : "outline";
-          button.textContent = action === "snooze" ? "Snooze · " + entity.attributes.snooze_minutes + " min" : "Dismiss";
-          button.disabled = !online || entity.state === "unavailable";
-          button.onclick = async () => {
-            if (this._press || this._stopping || this._answering) return;
-            this._message("");
-            this._answering = true;
-            try {
-              await this._call("button","press",{entity_id:entity.entity_id});
-            } catch (error) {
-              this._error(error);
-            } finally {
-              this._answering = false;
-            }
-          };
-          row.append(button);
-        }
-        panel.append(heading,row);
-        const time = group.find(s => s.attributes.full_rise_at)?.attributes.full_rise_at;
-        if (time && Number.isFinite(Date.parse(time))) {
-          const warning = document.createElement("p");
-          warning.className = "hint";
-          const when = new Date(time).toLocaleTimeString(language, {
-            timeZone:zone, hour:"2-digit", minute:"2-digit", second:"2-digit",
-          });
-          warning.textContent = "Full rise at " + when + ". Stop, Snooze or Dismiss cancels it.";
-          panel.append(warning);
-        }
+    const empty = alarms.length === 0;
+    if (panel.hidden !== empty) panel.hidden = empty;
+    let changed = false;
+    for (const side of [0,1,2]) {
+      const group = alarms.filter(s => s.attributes.cbu === side);
+      if (this._wakeDue[side] !== !!group.length) {
+        this._wakeDue[side] = !!group.length;
+        changed = true;
       }
-      const help = document.createElement("p");
-      help.className = "hint";
-      help.textContent = "Both actions lower the backrest fully. Snooze also schedules another lift.";
-      panel.append(help);
+      let section = panel.querySelector('[data-wake-side="' + side + '"]');
+      if (!group.length) {
+        section?.remove();
+        continue;
+      }
+      // A response or countdown update on one side must not detach the
+      // other side's controls while a pointer or keyboard press is underway.
+      const key = this._module + ":" + side;
+      const pending = this._answering.has(key);
+      // A change in the motors that will move invalidates a press in progress.
+      // Read the effective target from the buttons, even if settings are hidden.
+      const target = group.some(s => s.attributes.lower_target === "All sections") ?
+        "all sections" : "the backrest";
+      const lower = group[0].attributes.lower_times_ms || {};
+      const signature = JSON.stringify([key, online, pending, target, lower, group.map(s =>
+        [s.entity_id,s.state === "unavailable",s.attributes.alarm_action,s.attributes.due_utc,
+          s.attributes.snooze_minutes])]);
+      const rising = group.some(s => s.attributes.full_rise_active);
+      const time = group.find(s => s.attributes.full_rise_at)?.attributes.full_rise_at;
+      const status = JSON.stringify([rising, time, zone, language]);
+      if (section?._wakeSignature === signature && section._riseStatus === status) continue;
+      if (!section) {
+        section = document.createElement("section");
+        section.dataset.wakeSide = side;
+        section.setAttribute("role", "group");
+        const right = side === 1 && panel.querySelector('[data-wake-side="2"]');
+        panel.insertBefore(section, right || panel.lastElementChild);
+      }
+      // Changing only the rise status must preserve a press or keyboard focus
+      // on this side too, even as the automatic lift starts or finishes.
+      section._riseStatus = status;
+      const warning = section.querySelector("p") || document.createElement("p");
+      warning.id = "wake-response-" + side;
+      warning.className = "hint";
+      warning.setAttribute("role", "status");
+      const actionHint = group.length > 1 ? "Use either button to " : "Press to ";
+      if (rising) {
+        warning.textContent = "Full rise in progress. " + actionHint + "stop the rise and fully lower " + target + ".";
+      } else if (time && Number.isFinite(Date.parse(time))) {
+        const when = new Date(time).toLocaleTimeString(language, {
+          timeZone:zone, hour:"2-digit", minute:"2-digit", second:"2-digit",
+        });
+        warning.textContent = "Full rise at " + when + ". " + actionHint + "cancel it and fully lower " + target + ".";
+      } else {
+        warning.textContent = actionHint + "fully lower " + target + ".";
+      }
+      const times = [1,2,4,3,5].filter(m => Number.isFinite(lower[m]) && lower[m] > 0)
+        .map(m => MOTOR_LABELS[m] + " " + (lower[m] / 1000).toFixed(1) + " s");
+      if (times.length) {
+        warning.append(document.createElement("br"), "Lower · " + times.join(" · "));
+      }
+      if (section._wakeSignature === signature) continue;
+      section._wakeSignature = signature;
+      section.setAttribute("aria-busy", String(pending));
+      const heading = document.createElement("strong");
+      heading.textContent = side ? names[side] + "alarm due" : "Alarm due";
+      section.setAttribute("aria-label", heading.textContent);
+      const row = document.createElement("div");
+      row.className = "inline";
+      section.replaceChildren(heading, row, warning);
+      for (const action of ["snooze","dismiss"]) {
+        const entity = group.find(s => s.attributes.alarm_action === action);
+        if (!entity) continue;
+        const button = document.createElement("button");
+        button.dataset.alarmAction = action;
+        const snooze = action === "snooze";
+        const minutes = entity.attributes.snooze_minutes;
+        button.className = snooze ? "primary" : "outline";
+        button.textContent = snooze ? "Snooze · " + minutes + " min" : "Dismiss";
+        const label = (snooze ? "Snooze " : "Dismiss ") + names[side].toLowerCase() + "alarm";
+        button.setAttribute("aria-label", label + (snooze ? " for " + minutes + (minutes === 1 ? " minute" : " minutes") : ""));
+        button.setAttribute("aria-describedby", warning.id);
+        button.disabled = pending || !online || entity.state === "unavailable";
+        // Keep a mouse press on its original button if the other alarm
+        // disappears and the row moves. Dragging off still cancels the click.
+        button.onpointerdown = event => {
+          if (event.pointerType === "mouse" && event.button === 0) button.setPointerCapture(event.pointerId);
+        };
+        button.onpointermove = event => {
+          if (event.pointerType !== "mouse" || !button.hasPointerCapture(event.pointerId)) return;
+          const box = button.getBoundingClientRect();
+          if (event.clientX < box.left || event.clientX > box.right ||
+              event.clientY < box.top || event.clientY > box.bottom) button.releasePointerCapture(event.pointerId);
+        };
+        button.onclick = () => {
+          if (button.disabled || !button.isConnected || this._press || this._stopping) return;
+          this._answerAlarm(key, entity);
+        };
+        row.append(button);
+      }
     }
     this._alarmSettings(settings, online);
+    return changed;
+  }
+
+  async _answerAlarm(key, entity) {
+    if (this._answering.has(key)) return;
+    this._message("");
+    this._answering.add(key);
+    this._renderInputs = undefined;
+    this._update();
+    try {
+      await this._call("button","press",{entity_id:entity.entity_id});
+    } catch (error) {
+      if (entity.attributes.auping_module === this._module) this._error(error);
+    } finally {
+      this._answering.delete(key);
+      this._renderInputs = undefined;
+      this._update();
+    }
   }
 
   _alarmSettings(settings, online) {
@@ -1282,8 +1354,9 @@ const createBedCard = () => class AupingBedCard extends HTMLElement {
       const help = document.createElement("p");
       help.className = "hint";
       help.textContent = "Time the backrest lift during the built-in alarm. Enter 0 if unknown. " +
-        "Full rise automatically raises the selected sections to 100% after the delay from alarm time. " +
-        "Stop, Snooze or Dismiss cancels it.";
+        "Full rise raises the selected sections to 100% after the delay from alarm time. " +
+        "Stop cancels the rise. Snooze and Dismiss fully lower the selected sections when full rise is enabled, " +
+        "or just the backrest when it’s off.";
       editor.append(help);
     }
     editor.firstChild.hidden = settings.every(s => s.attributes.alarm_setting === "snooze_minutes");
@@ -1402,7 +1475,7 @@ const createBedCard = () => class AupingBedCard extends HTMLElement {
   _alarms() {
     const { split, alarm_a_utc: a, alarm_b_utc: b } = this._attrs;
     if (this._side === 2) return [b];
-    if (split && this._side === 0 && a !== b) return [a, b];
+    if (split && this._side === 0 && (a !== b || this._wakeDue[1] !== this._wakeDue[2])) return [a, b];
     return [a];
   }
 
@@ -1418,9 +1491,14 @@ const createBedCard = () => class AupingBedCard extends HTMLElement {
       this.$("#date").max = dateField(LAST_ALARM, zone);
     }
     const times = this._alarms();
+    const now = Date.now();
     this.$(".summary").textContent = times.map((time, i) => {
       const name = times.length === 2 ? (i ? "R " : "L ") : "";
-      return name + (time == null ? "Unknown" : time > 0 ? this._alarmFormat.format(time * 1000) : "Off");
+      const side = this._attrs.split ? this._side || i + 1 : 0;
+      // Some modules retain consumed timestamps after the response.
+      if (time * 1000 > now) return name + this._alarmFormat.format(time * 1000);
+      if (this._wakeDue[side]) return name + "Due";
+      return name + (time == null ? "Unknown" : "Off");
     }).join(" · ");
     const disabled = !this._online || !this._attrs.auping_device_id || !!this._alarmPending;
     this.$("#set").disabled = disabled;

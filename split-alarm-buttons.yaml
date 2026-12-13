@@ -1,0 +1,44 @@
+# Optional native card for independently adjustable sides.
+# Replace the four example entity IDs with the button IDs from your Auping device.
+# A button only acts while the alarm on its own side is due.
+type: grid
+title: Wake-up controls
+columns: 2
+square: false
+cards:
+  - type: button
+    name: Snooze left
+    icon: mdi:alarm-snooze
+    entity: button.auping_connect_c12b_snooze_left_alarm
+    tap_action:
+      action: perform-action
+      perform_action: button.press
+      target:
+        entity_id: button.auping_connect_c12b_snooze_left_alarm
+  - type: button
+    name: Dismiss left
+    icon: mdi:alarm-check
+    entity: button.auping_connect_c12b_dismiss_left_alarm
+    tap_action:
+      action: perform-action
+      perform_action: button.press
+      target:
+        entity_id: button.auping_connect_c12b_dismiss_left_alarm
+  - type: button
+    name: Snooze right
+    icon: mdi:alarm-snooze
+    entity: button.auping_connect_c12b_snooze_right_alarm
+    tap_action:
+      action: perform-action
+      perform_action: button.press
+      target:
+        entity_id: button.auping_connect_c12b_snooze_right_alarm
+  - type: button
+    name: Dismiss right
+    icon: mdi:alarm-check
+    entity: button.auping_connect_c12b_dismiss_right_alarm
+    tap_action:
+      action: perform-action
+      perform_action: button.press
+      target:
+        entity_id: button.auping_connect_c12b_dismiss_right_alarm

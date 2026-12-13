@@ -163,6 +163,9 @@ async function checkControls(browser) {
       const id="number.renamed_setting_"+cbu;
       states[id]={entity_id:id, state:String(cbu===1?12:14),
         attributes:{auping_module:"demo", cbu, motor:2, timing_key:"up"}};
+      const down="number.lower_time_"+cbu;
+      states[down]={entity_id:down, state:String(cbu===1?10:13),
+        attributes:{auping_module:"demo", cbu, motor:2, timing_key:"down"}};
       for (const moduleId of ["other", "demo"]) {
         const sync="button."+moduleId+"_move_"+cbu;
         states[sync]={entity_id:sync, state:"unknown", attributes:{auping_module:moduleId,sync_target:cbu}};
@@ -210,6 +213,12 @@ async function checkControls(browser) {
   await page.locator("#timing-save").click();
   assert.deepEqual(await page.evaluate(()=>actions.splice(0)), [
     {domain:"number",name:"set_value",data:{entity_id:"number.renamed_setting_2",value:13.7}},
+  ]);
+  await page.getByRole("button",{name:"Left back · Full lower time 10.0 seconds"}).click();
+  await page.locator("#seconds").fill("12.5");
+  await page.locator("#timing-save").click();
+  assert.deepEqual(await page.evaluate(()=>actions.splice(0)), [
+    {domain:"number",name:"set_value",data:{entity_id:"number.lower_time_1",value:12.5}},
   ]);
   await page.locator("#timing").click();
   await page.evaluate(() => {
@@ -622,6 +631,203 @@ async function checkDashboardUpdates(browser) {
   await page.close();
 }
 
+async function checkSplitAlarmResponses(browser) {
+  const page = await browser.newPage({viewport:{width:360,height:850}, hasTouch:true});
+  const errors = [];
+  page.on("pageerror", error => errors.push(error.message));
+  await page.setContent("<auping-bed-card></auping-bed-card>");
+  await page.addScriptTag({path:path.resolve(__dirname, "../custom_components/auping_connect/auping-bed-card.js")});
+  await page.evaluate(() => {
+    window.card = document.querySelector("auping-bed-card");
+    card.setConfig({});
+    window.states = {};
+    window.calls = [];
+    window.finish = {};
+    const add = (entity_id, cbu, attrs) => {
+      states[entity_id] = {entity_id,state:"unknown",attributes:{auping_module:"bed",cbu,...attrs}};
+    };
+    for (const side of [0,1,2]) {
+      add("cover.back_"+side, side, {
+        section:"back", motor:2, split:true, auping_device_id:"device", moving:true,
+        alarm_a_utc:2000000000, alarm_b_utc:2000000000,
+      });
+      if (!side) continue;
+      for (const action of ["snooze","dismiss"]) {
+        add("button."+action+side, side, {
+          alarm_action:action, due_utc:2000000000, snooze_minutes:side === 1 ? 5 : 17,
+          lower_target:side === 1 ? "Backrest" : "All sections",
+          lower_times_ms:side === 1 ? {2:12000} : {2:13500,3:8200},
+          full_rise_at:side === 1 ? "2033-05-18T03:38:20+00:00" : null,
+        });
+      }
+    }
+    window.refresh = (connected = true) => {
+      card.hass = {states:{...states}, connected, config:{time_zone:"UTC"}, locale:{language:"en-GB"},
+        async callService(domain, name, data) {
+          calls.push([domain,name,data.entity_id]);
+          await new Promise((resolve,reject) => finish[data.entity_id] = (error) =>
+            error ? reject(new Error(error)) : resolve());
+        },
+      };
+    };
+    window.updateSide = (side, attrs) => {
+      for (const action of ["snooze","dismiss"]) {
+        const id = "button."+action+side;
+        states[id] = {...states[id],attributes:{...states[id].attributes,...attrs}};
+      }
+      refresh();
+    };
+    refresh();
+  });
+  const snooze = page.locator("[data-alarm-action=snooze]");
+  const dismiss = page.locator("[data-alarm-action=dismiss]");
+  const left = page.locator('[data-wake-side="1"]');
+  const right = page.locator('[data-wake-side="2"]');
+  for (const [side, minutes] of [["left", 5], ["right", 17]]) {
+    const group = page.getByRole("group",{name:new RegExp("^"+side+" alarm due$", "i")});
+    assert.ok(await group.getByRole("button",{name:"Snooze "+side+" alarm for "+minutes+" minutes"}).isVisible());
+    assert.ok(await group.getByRole("button",{name:"Dismiss "+side+" alarm"}).isVisible());
+    const target = side === "left" ? /fully lower the backrest/ : /fully lower all sections/;
+    assert.match(await group.getByRole("status").innerText(), target);
+    for (const button of await group.getByRole("button").all()) {
+      assert.equal(await button.getAttribute("aria-describedby"), await group.getByRole("status").getAttribute("id"));
+    }
+  }
+  // The target comes from the response buttons, irrespective of available settings.
+  assert.match(await left.innerText(), /Lower · Back 12.0 s/);
+  assert.match(await right.innerText(), /Lower · Back 13.5 s · Legs 8.2 s/);
+  await page.evaluate(() => updateSide(1, {lower_times_ms:{2:14600}}));
+  assert.match(await left.innerText(), /Lower · Back 14.6 s/);
+  assert.match(await right.innerText(), /Lower · Back 13.5 s · Legs 8.2 s/);
+  await page.evaluate(() => updateSide(2, {full_rise_at:"2033-05-18T03:40:00+00:00"}));
+  assert.match(await right.textContent(), /Full rise at 03:40:00.*fully lower all sections/);
+  await page.evaluate(() => updateSide(2, {lower_target:"Backrest",lower_times_ms:{2:13500}}));
+  assert.match(await right.textContent(), /fully lower the backrest/);
+  assert.doesNotMatch(await right.innerText(), /Legs/);
+  // A press that began with just the backrest selected cannot move extra sections.
+  await snooze.last().hover();
+  await page.mouse.down();
+  await page.evaluate(() => updateSide(2, {lower_target:"All sections", full_rise_at:null}));
+  await page.mouse.up();
+  assert.deepEqual(await page.evaluate(() => calls), []);
+  // Moving away before releasing still cancels a pointer action.
+  await snooze.last().hover();
+  await page.mouse.down();
+  await page.mouse.move(2, 2);
+  await page.mouse.up();
+  assert.deepEqual(await page.evaluate(() => calls), []);
+  assert.deepEqual(await snooze.allTextContents(), ["Snooze · 5 min", "Snooze · 17 min"]);
+  // Both actions must reach the bridge before either request has returned.
+  await snooze.first().tap();
+  await dismiss.last().tap();
+  assert.deepEqual(await page.evaluate(() => calls.splice(0)), [
+    ["button","press","button.snooze1"], ["button","press","button.dismiss2"],
+  ]);
+  for (const action of [snooze,dismiss]) {
+    assert.ok(await action.first().isDisabled());
+    assert.ok(await action.last().isDisabled());
+  }
+  // A failure only unlocks the affected side, even when changing tabs.
+  await page.evaluate(() => finish["button.dismiss2"]("Could not lower"));
+  await page.locator("[data-side='1']").tap();
+  assert.ok(await dismiss.isDisabled());
+  await page.locator("[data-side='0']").tap();
+  assert.ok(await dismiss.first().isDisabled());
+  assert.ok(await dismiss.last().isEnabled());
+  await dismiss.last().focus();
+  await page.evaluate(() => updateSide(1, {full_rise_at:null}));
+  assert.ok(await dismiss.last().evaluate(button => button.getRootNode().activeElement === button));
+  await page.evaluate(() => {
+    updateSide(1, {due_utc:null});
+    finish["button.snooze1"]();
+  });
+  assert.equal(await snooze.count(), 1);
+  assert.ok(await dismiss.evaluate(button => button.getRootNode().activeElement === button));
+  await page.keyboard.press("Enter");
+  assert.deepEqual(await page.evaluate(() => calls.splice(0)), [["button","press","button.dismiss2"]]);
+  // A late service reply must not reactivate controls while offline.
+  await page.evaluate(() => {refresh(false); finish["button.dismiss2"]();});
+  assert.ok(await dismiss.isDisabled());
+  // The controls remain independent even when times and durations match.
+  await page.evaluate(() => updateSide(1, {due_utc:2000000000, snooze_minutes:17}));
+  assert.deepEqual(await snooze.allTextContents(), ["Snooze · 17 min", "Snooze · 17 min"]);
+  // An unrelated left-side update between pointer down and up must retain the right target.
+  await snooze.last().hover();
+  await page.mouse.down();
+  await page.evaluate(() => updateSide(1, {due_utc:null}));
+  await page.mouse.up();
+  await page.evaluate(() => updateSide(1, {due_utc:2000000001, snooze_minutes:11}));
+  await dismiss.first().tap();
+  assert.deepEqual(await page.evaluate(() => calls.splice(0)), [
+    ["button","press","button.snooze2"], ["button","press","button.dismiss1"],
+  ]);
+  await page.evaluate(() => {
+    finish["button.snooze2"]();
+    finish["button.dismiss1"]();
+    updateSide(2, {due_utc:null});
+    updateSide(1, {due_utc:null});
+  });
+  assert.ok(await page.locator("#wake-responses").isHidden());
+  // A dismissed alarm can retain its stale timestamp on the bridge.
+  await page.evaluate(() => {
+    const cover = states["cover.back_0"];
+    states[cover.entity_id] = {...cover,attributes:{...cover.attributes,alarm_b_utc:1000000000}};
+    refresh();
+  });
+  assert.match(await page.locator(".summary").textContent(), /L .+ · R Off/);
+  await page.evaluate(() => {
+    const cover = states["cover.back_0"];
+    states[cover.entity_id] = {...cover,attributes:{...cover.attributes,alarm_a_utc:1000000000}};
+    updateSide(1, {due_utc:1000000000});
+  });
+  assert.equal(await page.locator(".summary").textContent(), "L Due · R Off");
+  await page.evaluate(() => updateSide(1, {due_utc:null}));
+  assert.equal(await page.locator(".summary").textContent(), "Off");
+  // A press that spans the start of full rise must still reach the selected side.
+  await page.evaluate(() => {
+    const cover = states["cover.back_2"];
+    states[cover.entity_id] = {...cover,attributes:{...cover.attributes,alarm_b_utc:1000000000}};
+    updateSide(1, {due_utc:1000000000, full_rise_at:"2033-05-18T03:38:20+00:00"});
+    updateSide(2, {due_utc:1000000000, full_rise_active:true});
+  });
+  assert.match(await left.textContent(), /Full rise at 03:38:20.*fully lower the backrest/);
+  assert.match(await right.textContent(), /Full rise in progress.*fully lower all sections/);
+  await dismiss.first().hover();
+  await page.mouse.down();
+  await page.evaluate(() => updateSide(1, {full_rise_at:null, full_rise_active:true}));
+  assert.match(await left.textContent(), /Full rise in progress.*fully lower the backrest/);
+  await page.mouse.up();
+  assert.deepEqual(await page.evaluate(() => calls.splice(0)), [["button","press","button.dismiss1"]]);
+  await page.evaluate(() => {
+    updateSide(1, {due_utc:null, full_rise_active:false});
+    finish["button.dismiss1"]();
+  });
+  // Finishing a rise keeps the alarm open, including focus in the single-side view.
+  await page.locator("[data-side='2']").tap();
+  assert.ok(await snooze.isEnabled());
+  assert.ok(await dismiss.isEnabled());
+  await snooze.focus();
+  await page.evaluate(() => {
+    const cover = states["cover.back_2"];
+    states[cover.entity_id] = {...cover,attributes:{...cover.attributes,moving:false,current_position:100}};
+    updateSide(2, {full_rise_active:false});
+  });
+  assert.doesNotMatch(await right.textContent(), /Full rise/);
+  assert.match(await right.textContent(), /fully lower all sections/);
+  assert.doesNotMatch(await page.locator("#wake-responses").textContent(), /backrest/);
+  assert.equal(await page.locator(".summary").textContent(), "Due");
+  assert.ok(await dismiss.isEnabled());
+  await page.keyboard.press("Enter");
+  assert.deepEqual(await page.evaluate(() => calls.splice(0)), [["button","press","button.snooze2"]]);
+  await page.evaluate(() => {
+    updateSide(2, {due_utc:null});
+    finish["button.snooze2"]();
+  });
+  assert.ok(await page.locator("#wake-responses").isHidden());
+  assert.deepEqual(errors,[]);
+  await page.close();
+}
+
 async function checkPersonalSettings(browser) {
   const page = await browser.newPage({viewport:{width:320,height:800}, hasTouch:true});
   const errors = [];
@@ -729,6 +935,8 @@ async function checkPersonalSettings(browser) {
   await page.locator("[data-side='0']").tap();
   assert.equal(await slot(3).getAttribute("aria-pressed"), "true");
   assert.match(await page.locator("#wake-responses").textContent(), /Full rise at 03:38:20/);
+  // Older backends only support backrest responses and have no lower_target.
+  assert.match(await page.locator("#wake-responses").textContent(), /fully lower the backrest/);
   await page.locator("#alarm").tap();
   const lift = page.getByLabel("Left native alarm lift time (s)");
   const delay = page.getByLabel("Left full rise delay (s)");
@@ -808,6 +1016,7 @@ async function checkPersonalSettings(browser) {
 (async () => {
   const browser = await chromium.launch({executablePath: process.env.CHROME_BIN});
   try {
+    await checkSplitAlarmResponses(browser);
     await checkEarlyRegistration(browser);
     await checkControls(browser);
     await checkScopedStops(browser);
