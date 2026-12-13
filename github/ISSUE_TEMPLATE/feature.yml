@@ -1,0 +1,17 @@
+name: Feature request
+description: Suggest a control, configuration or compatibility improvement.
+title: "[Feature] "
+body:
+  - type: textarea
+    id: use
+    attributes:
+      label: What are you trying to do?
+      description: Describe your hardware generation and layout without sharing private device data.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: What should happen, including when you press Stop?
+    validations:
+      required: true

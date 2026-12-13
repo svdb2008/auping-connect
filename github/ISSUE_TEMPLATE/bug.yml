@@ -1,0 +1,34 @@
+name: Bug report
+description: Report a problem with a supported standalone Connect module.
+title: "[Bug] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        For unexpected movement, stop using the affected control and check the physical bed.
+        Remove sharing codes, QR images, keys, IP and MAC addresses, Wi-Fi names, personal room names and tokens before posting. For security reports see SECURITY.md.
+  - type: input
+    id: versions
+    attributes:
+      label: Home Assistant Core and Auping Connect integration versions
+    validations:
+      required: true
+  - type: input
+    id: module
+    attributes:
+      label: Module generation, firmware and motor layout
+      placeholder: Separate Wi-Fi box, independent beds, left 2M and right 3M
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Steps, expected result and observed behaviour
+      description: Include side, section, control, calibration, estimated start and whether you used the app or remote. Do not repeat an unsafe movement.
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Optional redacted log lines or card browser details
+      render: text
