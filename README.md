@@ -1,6 +1,6 @@
 # Auping Connect for Home Assistant
 
-Control your adjustable Auping bed from Home Assistant over your local network. This community integration is for the **separate Auping Connect Wi-Fi module**. The newer Smart Base with an integrated CBU5 Hive controller uses a different system. [Identify your Auping hardware](https://www.auping.com/en/customer-service/smartbase-support).
+Control your adjustable Auping bed from Home Assistant over your local network. This community integration is for the **separate Auping Connect Wi-Fi module**. The newer Smart Base with an integrated CBU5 Hive controller uses a different system (other systems might work anyways, they just have not been tested). [Identify your Auping hardware](https://www.auping.com/en/customer-service/smartbase-support).
 
 ![Dashboard with adjustable back and legs, three named favourites and a Lower fully button](bed-card-preview.png)
 
