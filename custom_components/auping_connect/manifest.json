@@ -1,0 +1,21 @@
+{
+  "domain": "auping_connect",
+  "name": "Auping Connect",
+  "after_dependencies": ["http"],
+  "categories": ["health_wellbeing"],
+  "codeowners": ["@svdb2008"],
+  "config_flow": true,
+  "connectivity": ["network"],
+  "documentation": "https://github.com/svdb2008/auping-connect",
+  "integration_type": "hub",
+  "iot_class": "local_polling",
+  "issue_tracker": "https://github.com/svdb2008/auping-connect/issues",
+  "requirements": [],
+  "version": "1.10.0",
+  "zeroconf": [
+    {
+      "type": "_http._tcp.local.",
+      "name": "auping connect *"
+    }
+  ]
+}

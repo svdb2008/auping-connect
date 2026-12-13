@@ -1,0 +1,5 @@
+# Choose a single section cover belonging to the intended side.
+# This lowers ALL sections on that side. Use a Both cover for both halves.
+action: auping_connect.lower_fully
+target:
+  entity_id: cover.auping_connect_c12b_left_back

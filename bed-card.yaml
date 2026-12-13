@@ -1,0 +1,6 @@
+type: custom:auping-bed-card
+title: Smart Base
+# For multiple Connect modules, choose one cover from the intended bed.
+# entity: cover.auping_connect_c12b_left_back
+# Split beds open on Both. To start on one side, uncomment and choose left or right.
+# side: left

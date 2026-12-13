@@ -1,0 +1,221 @@
+{
+  "title": "Auping Connect",
+  "config": {
+    "flow_title": "{name}",
+    "step": {
+      "user": {
+        "title": "Connect to Auping Connect",
+        "description": "In the Auping Connect app, open Settings for the module address. Open Share and enter the code under the QR image.",
+        "data": {
+          "host": "Module IP address or hostname",
+          "api_key": "Eight-character sharing code"
+        }
+      },
+      "reconfigure": {
+        "title": "Reconfigure Auping Connect",
+        "description": "Enter the current address. Leave the sharing code blank to keep the saved code.",
+        "data": {
+          "host": "Module IP address or hostname",
+          "api_key": "Eight-character sharing code"
+        }
+      },
+      "reauth_confirm": {
+        "title": "Update the sharing code",
+        "description": "Open Settings → Share in the Auping Connect app and enter the current code.",
+        "data": {
+          "api_key": "Eight-character sharing code"
+        }
+      },
+      "layout": {
+        "title": "Confirm bed controls",
+        "description": "Your module reports {layout}. Choose how long a raise or lower button will run the motors. Setup only reads the module configuration.",
+        "data": {
+          "duration_ms": "Button press duration (ms)"
+        }
+      },
+      "manual_layout": {
+        "title": "Identify the bed layout",
+        "description": "The module reported an unrecognized layout. Match the motor counts to the base labels or the original app. Select synchronized movement for two bases supporting one mattress.",
+        "data": {
+          "duration_ms": "Button press duration (ms)",
+          "base": "Single or left base",
+          "second_base": "Right base",
+          "synchronized": "Two bases under one mattress"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Could not reach the module. Check its address and confirm Home Assistant can reach it over the LAN.",
+      "invalid_auth": "The module rejected the sharing code.",
+      "invalid_host": "Enter the module IP address or hostname.",
+      "key_length": "Enter the eight characters shown under the QR image.",
+      "invalid_module": "The address did not return a standalone Connect module configuration.",
+      "invalid_layout": "Use two bases of the same family. Synchronized movement requires a second base.",
+      "invalid_duration": "Enter a whole number between 1 and 30000 milliseconds."
+    },
+    "abort": {
+      "already_configured": "This Auping Connect module is already configured.",
+      "already_in_progress": "Setup is already in progress.",
+      "unique_id_mismatch": "This address belongs to a different Connect module.",
+      "reconfigure_successful": "The module configuration has been updated.",
+      "reauth_successful": "The sharing code has been updated."
+    }
+  },
+  "services": {
+    "move_for": {
+      "name": "Move for a duration",
+      "description": "Run one raise or lower button for a specific number of milliseconds.",
+      "fields": {
+        "duration_ms": {
+          "name": "Duration",
+          "description": "Time the selected motor or motors should run."
+        }
+      }
+    },
+    "set_alarm": {
+      "name": "Set wake-up alarm",
+      "description": "Store a one-time backrest wake-up on the Connect module.",
+      "fields": {
+        "device_id": {
+          "name": "Connect module"
+        },
+        "side": {
+          "name": "Bedside",
+          "description": "Whole bed sets both alarm slots together."
+        },
+        "time": {
+          "name": "Wake-up time",
+          "description": "Home Assistant uses its configured time zone for a local date and time."
+        }
+      }
+    },
+    "clear_alarm": {
+      "name": "Clear wake-up alarm",
+      "description": "Cancel the stored wake-up on the selected bedside.",
+      "fields": {
+        "device_id": {
+          "name": "Connect module"
+        },
+        "side": {
+          "name": "Bedside",
+          "description": "Whole bed clears both alarm slots together."
+        }
+      }
+    },
+    "hold": {
+      "name": "Hold a bed control",
+      "description": "Start or renew a brief movement while a dashboard arrow is held, even at an estimated endpoint. End with auping_connect.release and the same identifier.",
+      "fields": {
+        "direction": {
+          "name": "Direction"
+        },
+        "token": {
+          "name": "Press identifier",
+          "description": "A unique identifier for this press and its renewals."
+        },
+        "renew": {
+          "name": "Renew an active press"
+        }
+      }
+    },
+    "lower_fully": {
+      "name": "Lower fully",
+      "description": "Lower all sections on the selected side for their full calibrated times, even at an estimated 0%. Use Stop to interrupt."
+    },
+    "mark_flat": {
+      "name": "Mark flat",
+      "description": "Confirm the selected side is physically flat and reset its time estimates. This action sends no motor command."
+    },
+    "save_favourite": {
+      "name": "Save favourite",
+      "description": "Store the current estimated motor run times for the selected side.",
+      "fields": {
+        "slot": {
+          "name": "Favourite slot",
+          "description": "Save the current position in this slot for the selected target, replacing any previous position."
+        }
+      }
+    },
+    "recall_favourite": {
+      "name": "Recall favourite",
+      "description": "Raise or lower each section from its current estimated position to its saved favourite. All selected motors must be stationary and have known positions.",
+      "fields": {
+        "slot": {
+          "name": "Favourite slot",
+          "description": "Recall the position saved in this slot for the selected target."
+        }
+      }
+    },
+    "release": {
+      "name": "Release a bed control",
+      "description": "End only the corresponding dashboard hold. A later movement remains active.",
+      "fields": {
+        "token": {
+          "name": "Press identifier",
+          "description": "Use the identifier from the original hold."
+        }
+      }
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Motor travel times",
+        "description": "Measure total raise time from pressing Raise at the bottom until the section reaches its highest point. Upward start delay affects only the drawing. Motor percentages use the entire raise time. Measure full lower time from the highest point to the bottom. Enter seconds in steps of 0.1. For split beds, measure the left and right sides separately.",
+        "data": {
+          "motor_1_up": "Head total raise time",
+          "motor_1_start_delay": "Head upward start delay",
+          "motor_1_down": "Head full lower time",
+          "motor_2_up": "Back total raise time",
+          "motor_2_start_delay": "Back upward start delay",
+          "motor_2_down": "Back full lower time",
+          "motor_3_up": "Legs total raise time",
+          "motor_3_start_delay": "Legs upward start delay",
+          "motor_3_down": "Legs full lower time",
+          "motor_4_up": "Lower back total raise time",
+          "motor_4_start_delay": "Lower back upward start delay",
+          "motor_4_down": "Lower back full lower time",
+          "motor_5_up": "Feet total raise time",
+          "motor_5_start_delay": "Feet upward start delay",
+          "motor_5_down": "Feet full lower time",
+          "motor_1_1_up": "Left head total raise time",
+          "motor_1_1_start_delay": "Left head upward start delay",
+          "motor_1_1_down": "Left head full lower time",
+          "motor_1_2_up": "Left back total raise time",
+          "motor_1_2_start_delay": "Left back upward start delay",
+          "motor_1_2_down": "Left back full lower time",
+          "motor_1_3_up": "Left legs total raise time",
+          "motor_1_3_start_delay": "Left legs upward start delay",
+          "motor_1_3_down": "Left legs full lower time",
+          "motor_1_4_up": "Left lower back total raise time",
+          "motor_1_4_start_delay": "Left lower back upward start delay",
+          "motor_1_4_down": "Left lower back full lower time",
+          "motor_1_5_up": "Left feet total raise time",
+          "motor_1_5_start_delay": "Left feet upward start delay",
+          "motor_1_5_down": "Left feet full lower time",
+          "motor_2_1_up": "Right head total raise time",
+          "motor_2_1_start_delay": "Right head upward start delay",
+          "motor_2_1_down": "Right head full lower time",
+          "motor_2_2_up": "Right back total raise time",
+          "motor_2_2_start_delay": "Right back upward start delay",
+          "motor_2_2_down": "Right back full lower time",
+          "motor_2_3_up": "Right legs total raise time",
+          "motor_2_3_start_delay": "Right legs upward start delay",
+          "motor_2_3_down": "Right legs full lower time",
+          "motor_2_4_up": "Right lower back total raise time",
+          "motor_2_4_start_delay": "Right lower back upward start delay",
+          "motor_2_4_down": "Right lower back full lower time",
+          "motor_2_5_up": "Right feet total raise time",
+          "motor_2_5_start_delay": "Right feet upward start delay",
+          "motor_2_5_down": "Right feet full lower time"
+        }
+      }
+    },
+    "error": {
+      "layout_changed": "The bed layout changed while this form was open. Check the timings for the current layout and save again.",
+      "bed_moving": "Stop the bed and wait for confirmation before changing motor travel times.",
+      "travel_time_step": "Enter a time in steps of 0.1 seconds.",
+      "start_delay_range": "Enter an upward start delay of zero or more, shorter than this section’s total raise time."
+    }
+  }
+}

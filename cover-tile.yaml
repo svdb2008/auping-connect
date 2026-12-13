@@ -1,0 +1,9 @@
+# Replace the example entity ID with the Auping section you want to control.
+type: tile
+entity: cover.auping_connect_c12b_left_back
+state_content:
+  - state
+  - current_position
+features:
+  - type: cover-open-close
+  - type: cover-position

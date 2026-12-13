@@ -1,0 +1,165 @@
+move_for:
+  name: Move for a duration
+  description: Run one raise or lower button for a specific number of milliseconds.
+  target:
+    entity:
+      - domain: button
+        integration: auping_connect
+  fields:
+    duration_ms:
+      name: Duration
+      description: Time the selected motor or motors should run.
+      required: true
+      example: 1000
+      selector:
+        number:
+          min: 1
+          max: 30000
+          step: 1
+          unit_of_measurement: ms
+          mode: box
+set_alarm:
+  name: Set wake-up alarm
+  description: Store a one-time backrest wake-up on the Connect module.
+  fields:
+    device_id:
+      name: Connect module
+      required: true
+      selector:
+        device:
+          integration: auping_connect
+    side:
+      name: Bedside
+      description: Whole bed sets both alarm slots together.
+      default: bed
+      selector:
+        select:
+          options:
+            - label: Whole bed
+              value: bed
+            - label: Left
+              value: left
+            - label: Right
+              value: right
+    time:
+      name: Wake-up time
+      description: Home Assistant uses its configured time zone for a local date and time.
+      required: true
+      selector:
+        datetime:
+clear_alarm:
+  name: Clear wake-up alarm
+  description: Cancel the stored wake-up on the selected bedside.
+  fields:
+    device_id:
+      name: Connect module
+      required: true
+      selector:
+        device:
+          integration: auping_connect
+    side:
+      name: Bedside
+      description: Whole bed clears both alarm slots together.
+      default: bed
+      selector:
+        select:
+          options:
+            - label: Whole bed
+              value: bed
+            - label: Left
+              value: left
+            - label: Right
+              value: right
+hold:
+  name: Hold a bed control
+  description: Start or renew a brief movement while a dashboard arrow is held, even at an estimated endpoint. End with auping_connect.release and the same identifier.
+  target:
+    entity:
+      - domain: cover
+        integration: auping_connect
+  fields:
+    direction:
+      required: true
+      name: Direction
+      selector:
+        select:
+          options:
+            - label: Raise
+              value: up
+            - label: Lower
+              value: down
+    token:
+      name: Press identifier
+      description: A unique identifier for this press and its renewals.
+      required: true
+      selector:
+        text:
+    renew:
+      name: Renew an active press
+      default: false
+      selector:
+        boolean:
+release:
+  name: Release a bed control
+  description: End only the corresponding dashboard hold. A later movement remains active.
+  target:
+    entity:
+      - domain: cover
+        integration: auping_connect
+  fields:
+    token:
+      name: Press identifier
+      description: Use the identifier from the original hold.
+      required: true
+      selector:
+        text:
+lower_fully:
+  name: Lower fully
+  description: Lower all sections on the selected side for their full calibrated times, even at an estimated 0%. Use Stop to interrupt.
+  target:
+    entity:
+      - domain: cover
+        integration: auping_connect
+mark_flat:
+  name: Mark flat
+  description: Confirm the selected side is physically flat and reset its time estimates. This action sends no motor command.
+  target:
+    entity:
+      - domain: cover
+        integration: auping_connect
+save_favourite:
+  name: Save favourite
+  description: Store the current estimated motor run times for the selected side.
+  target:
+    entity:
+      - domain: cover
+        integration: auping_connect
+  fields:
+    slot:
+      name: Favourite slot
+      description: Save the current position in this slot for the selected target, replacing any previous position.
+      default: 1
+      selector:
+        number:
+          min: 1
+          max: 3
+          step: 1
+          mode: box
+recall_favourite:
+  name: Recall favourite
+  description: Raise or lower each section from its current estimated position to its saved favourite. All selected motors must be stationary and have known positions.
+  target:
+    entity:
+      - domain: cover
+        integration: auping_connect
+  fields:
+    slot:
+      name: Favourite slot
+      description: Recall the position saved in this slot for the selected target.
+      default: 1
+      selector:
+        number:
+          min: 1
+          max: 3
+          step: 1
+          mode: box

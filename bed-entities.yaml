@@ -1,0 +1,49 @@
+# Optional native Home Assistant card. Replace these examples with your own IDs.
+type: entities
+title: Left bed
+show_header_toggle: false
+entities:
+  - entity: number.auping_connect_c12b_left_back_position
+    name: Back position
+  - entity: number.auping_connect_c12b_left_legs_position
+    name: Legs position
+  - entity: button.auping_connect_c12b_left_lower_fully
+    name: Lower fully
+  - entity: button.auping_connect_c12b_left_stop
+    name: Stop
+  - entity: button.auping_connect_c12b_left_mark_flat
+    name: Mark flat
+  - entity: button.auping_connect_c12b_left_save_favourite
+    name: Save favourite
+  - entity: button.auping_connect_c12b_left_recall_favourite
+    name: Recall favourite
+  - entity: text.auping_connect_c12b_left_favourite_1_name
+    name: Favourite 1 name
+  - entity: text.auping_connect_c12b_left_favourite_2_name
+    name: Favourite 2 name
+  - entity: button.auping_connect_c12b_left_save_favourite_2
+    name: Save favourite 2
+  - entity: button.auping_connect_c12b_left_recall_favourite_2
+    name: Recall favourite 2
+  - entity: text.auping_connect_c12b_left_favourite_3_name
+    name: Favourite 3 name
+  - entity: button.auping_connect_c12b_left_save_favourite_3
+    name: Save favourite 3
+  - entity: button.auping_connect_c12b_left_recall_favourite_3
+    name: Recall favourite 3
+  - entity: datetime.auping_connect_c12b_left_wake_up_time
+    name: Wake-up time
+  - entity: button.auping_connect_c12b_clear_left_alarm
+    name: Clear alarm
+  - entity: number.auping_connect_c12b_left_native_alarm_lift_time
+    name: Native lift time
+  - entity: number.auping_connect_c12b_left_full_rise_delay
+    name: Full rise delay
+  - entity: select.auping_connect_c12b_left_full_rise_target
+    name: Full rise target
+  - entity: switch.auping_connect_c12b_left_full_rise_if_unanswered
+    name: Full rise if unanswered
+  - entity: button.auping_connect_c12b_snooze_left_alarm
+    name: Snooze
+  - entity: button.auping_connect_c12b_dismiss_left_alarm
+    name: Dismiss
